@@ -18,24 +18,40 @@ const CFG = {
   wasmUrl: './vendor/mediapipe/wasm',
 };
 /* Подсказки: A — технические (кадр, свет, потеря точек), B — двигательные (только утверждённые правила), C — поддерживающие (в основном скрипте). */
-const HINTS = { low: 'Амплитуда меньше назначенной', fast: 'Не торопись', over: 'Достаточно — глубже назначенного не нужно' };
-const HEV = { low: 'amplitude', fast: 'tempo', over: 'amplitude_over', comp: 'technique' };
+const HINTS = { low: 'Амплитуда меньше назначенной', fast: 'Не торопись', over: 'Достаточно — глубже назначенного не нужно',
+  side: 'Нога сменилась — подход не засчитан. Начни заново и делай весь подход одной ногой' };
+const HEV = { low: 'amplitude', fast: 'tempo', over: 'amplitude_over', comp: 'technique', pelvis: 'technique', knee: 'technique', feet: 'technique', hip: 'technique', side: 'technique' };
+/* Проверки техники (checks): повтор засчитывается, только если все они выполнены.
+   Значения сравниваются с положением покоя перед этим повтором (стоя — для разгибания, сидя — для вставания).
+   bad(rest, now) — нарушение в любой момент повтора; need(rest, now) — должно случиться хотя бы раз за повтор.
+   Пороги — черновик по замечаниям тестирования, уточняются на замерах. [УТВЕРДИТЬ ВРАЧАМ] */
+const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
 /* Амплитуда приходит стабильным ID (small|medium|full). Русские подписи — только для совместимости со схемой v3. */
 const AMP = { 'малая': 'small', 'средняя': 'medium', 'полная': 'full' };
 
 // Правила распознавания по id упражнения из библиотеки (LIB)
 const EX = {
   e1: { kind: 'extension', view: 'side',
-    setup: ['Поставь телефон вертикально на уровне пояса, в 2–3 метрах от себя. Свет — спереди.', 'Встань к камере боком, чтобы в кадре были голова и стопы.'],
+    setup: ['Поставь телефон вертикально на уровне пояса, в 2–3 метрах от себя. Свет — спереди.', 'Встань к камере боком, чтобы в кадре были голова и стопы.', 'Стопы, колени и таз остаются на месте, прогиб — выше поясницы. Если таз сдвинется вперёд или назад, повтор не засчитается.'],
     neutralBelow: 3, startAbove: 5, minCount: 6, targets: { small: 8, medium: 14, full: 22 },
-    useBaseline: true, overshootHint: true, minRepMs: 1500,
-    comp: { limit: 25, hint: 'Держи колени почти прямыми' } },
+    useBaseline: true, overshootHint: true, minRepMs: 1500, comp: null,
+    checks: [
+      /* прогиб в пояснице выдаёт себя сдвигом таза: линия «лодыжка — таз» отклоняется от исходной */
+      { key: 'pelvis', hint: 'Таз и ноги стоят на месте — прогибайся выше поясницы', bad: (r, c) => Math.abs(c.leg - r.leg) > 5 },
+      { key: 'knee', hint: 'Не сгибай колени', bad: (r, c) => c.knee - r.knee > 15 },
+    ] },
   e3: { kind: 'sitstand', view: 'side',
-    setup: ['Поставь стул боком к камере, телефон — в 2–3 метрах на уровне сиденья. Свет — спереди.', 'Сядь так, чтобы в кадре были голова, колени и стопы.', 'Повтор засчитывается, когда ты встал(а) и снова сел(а).'],
+    setup: ['Поставь стул боком к камере, телефон — в 2–3 метрах на уровне сиденья. Свет — спереди.', 'Сядь так, чтобы в кадре были голова, колени и стопы.', 'Повтор засчитывается, когда ты встал(а) и снова сел(а). Стопы всё время стоят на полу: если поднять ноги, повтор не засчитается.'],
     neutralBelow: 25, startAbove: 35, minCount: 55, targets: { small: 55, medium: 62, full: 68 },
-    useBaseline: false, overshootHint: false, minRepMs: 1500, comp: null },
-  e5: { kind: 'abduction', view: 'front',
-    setup: ['Поставь телефон вертикально на уровне пояса, в 2–3 метрах от себя. Свет — спереди.', 'Встань к камере лицом, опора — сбоку. В кадре должны быть голова и стопы.'],
+    useBaseline: false, overshootHint: false, minRepMs: 1500, comp: null,
+    checks: [
+      /* стопа не двигается вместе с голенью: лодыжка остаётся там, где стояла сидя */
+      { key: 'feet', hint: 'Стопы не отрывай от пола', bad: (r, c) => dist(c.ax, c.ay, r.ax, r.ay) > 0.25 * r.shin },
+      /* встать — значит поднять таз со стула, а не разогнуть колени сидя */
+      { key: 'hip', hint: 'Нужно встать со стула, а не поднимать ноги', need: (r, c) => r.hy - c.hy > 0.4 * r.thigh },
+    ] },
+  e5: { kind: 'abduction', view: 'front', oneSide: true,
+    setup: ['Поставь телефон вертикально на уровне пояса, в 2–3 метрах от себя. Свет — спереди.', 'Встань к камере лицом, опора — сбоку. В кадре должны быть голова и стопы.', 'Весь подход — одной ногой: первая отведённая нога считается до конца подхода. Сменишь ногу — подход не засчитается.'],
     neutralBelow: 5, startAbove: 8, minCount: 10, targets: { small: 12, medium: 18, full: 25 },
     useBaseline: true, overshootHint: true, minRepMs: 1200,
     comp: { limit: 12, hint: 'Не наклоняй корпус в сторону' } },
@@ -64,12 +80,15 @@ function pickSide(lm) {
   return avg(SIDE_L) >= avg(SIDE_R) ? SIDE_L : SIDE_R;
 }
 function createAnalyzer(ex) {
-  let facing = 1;
-  return (lm, w, h) => {
+  let facing = 1, side = null, locked = false;
+  const fn = (lm, w, h) => {
     const P = (i) => ({ x: lm[i].x * w, y: lm[i].y * h });
     const spread = Math.abs(P(L.lS).x - P(L.rS).x);
     if (ex.view === 'side') {
-      const s = pickSide(lm), req = [s.s, s.h, s.k, s.a];
+      /* сторону тела выбираем, пока человек встаёт в рамку, и дальше не меняем:
+         иначе при смене стороны точки «прыгнут» и проверки техники сработают ложно */
+      if (!locked || !side) side = pickSide(lm);
+      const s = side, req = [s.s, s.h, s.k, s.a];
       if (ex.kind === 'extension') req.push(L.nose);
       let msg = framingMsg(lm, req);
       const S = P(s.s), H = P(s.h), K = P(s.k), A = P(s.a), torso = Math.hypot(S.x - H.x, S.y - H.y) || 1;
@@ -77,9 +96,11 @@ function createAnalyzer(ex) {
       if (ex.kind === 'extension') {
         const lean = deg(Math.atan2(S.x - H.x, H.y - S.y)), N = P(L.nose);
         if (Math.abs(lean) < 8 && Math.abs(N.x - S.x) > 0.02 * w) facing = Math.sign(N.x - S.x);
-        return { ok: !msg, msg, metric: -lean * facing, comp: 180 - angleAt(H, K, A) };
+        return { ok: !msg, msg, metric: -lean * facing, comp: 180 - angleAt(H, K, A),
+          g: { leg: deg(Math.atan2(H.x - A.x, A.y - H.y)), knee: 180 - angleAt(H, K, A) } };
       }
-      return { ok: !msg, msg, metric: clamp(angleAt(H, K, A) - 90, 0, 100), comp: null };
+      return { ok: !msg, msg, metric: clamp(angleAt(H, K, A) - 90, 0, 100), comp: null,
+        g: { ax: A.x, ay: A.y, hy: H.y, shin: dist(K.x, K.y, A.x, A.y) || 1, thigh: dist(H.x, H.y, K.x, K.y) || 1 } };
     }
     let msg = framingMsg(lm, [L.lS, L.rS, L.lH, L.rH, L.lK, L.rK, L.lA, L.rA]);
     const lH = P(L.lH), rH = P(L.rH), lA = P(L.lA), rA = P(L.rA), lS = P(L.lS), rS = P(L.rS);
@@ -87,32 +108,49 @@ function createAnalyzer(ex) {
     if (!msg && spread < 0.3 * (Math.hypot(mS.x - mH.x, mS.y - mH.y) || 1)) msg = 'Повернись к камере лицом.';
     const out = Math.sign(lH.x - rH.x) || 1;
     const aL = deg(Math.atan2((lA.x - lH.x) * out, lA.y - lH.y)), aR = deg(Math.atan2((rA.x - rH.x) * -out, rA.y - rH.y));
-    return { ok: !msg, msg, metric: Math.max(aL, aR), comp: Math.abs(deg(Math.atan2(mS.x - mH.x, mH.y - mS.y))) };
+    return { ok: !msg, msg, metric: Math.max(aL, aR), comp: Math.abs(deg(Math.atan2(mS.x - mH.x, mH.y - mS.y))), g: { aL, aR } };
   };
+  fn.lock = () => { locked = true; };
+  return fn;
 }
 
 // ---------- счёт повторов ----------
 const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 class RepCounter {
-  constructor(ex, target) { Object.assign(this, { ex, target, phase: 'waitRest', count: 0, failures: 0, calib: [], cur: null }); }
+  constructor(ex, target) { Object.assign(this, { ex, target, phase: 'waitRest', count: 0, failures: 0, calib: [], cur: null, rest: null }); }
   threshold() {
     if (this.calib.length < CFG.calibrationReps) return this.ex.minCount;
     return Math.max(this.ex.minCount, Math.min(this.target, median(this.calib)) * CFG.calibrationFactor);
   }
-  pause() { this.phase = 'waitRest'; this.cur = null; }
-  update(m, comp, t) {
-    const ex = this.ex;
-    if (this.phase === 'waitRest') { if (m < ex.neutralBelow) this.phase = 'rest'; return null; }
-    if (this.phase === 'rest') { if (m > ex.startAbove) { this.phase = 'moving'; this.cur = { start: t, peak: m, comp: comp ?? 0 }; } return null; }
+  pause() { this.phase = 'waitRest'; this.cur = null; this.rest = null; }
+  /* m — угол движения, comp — компенсация (подсказка), g — точки для проверок техники (ex.checks) */
+  update(m, comp, t, g) {
+    const ex = this.ex, checks = ex.checks || [];
+    if (this.phase === 'waitRest') { if (m < ex.neutralBelow) { this.phase = 'rest'; this.rest = g; } return null; }
+    if (this.phase === 'rest') {
+      if (m < ex.neutralBelow && g) this.rest = g; /* положение покоя — точка отсчёта для проверок */
+      if (m > ex.startAbove) { this.phase = 'moving'; this.cur = { start: t, peak: m, comp: comp ?? 0, bad: new Set(), met: new Set() }; }
+      return null;
+    }
     const c = this.cur;
     c.peak = Math.max(c.peak, m);
     if (comp != null) c.comp = Math.max(c.comp, comp);
+    if (g && this.rest) for (const k of checks) {
+      if (k.bad && k.bad(this.rest, g)) c.bad.add(k.key);
+      if (k.need && k.need(this.rest, g)) c.met.add(k.key);
+    }
     if (t - c.start > CFG.maxAttemptMs) { this.pause(); return null; }
     if (m >= ex.neutralBelow) return null;
     this.phase = 'rest'; this.cur = null;
     const dur = t - c.start;
     if (dur < CFG.minAttemptMs) return null;
     const thr = this.threshold(), hints = [], compensated = ex.comp && c.comp > ex.comp.limit;
+    /* нарушение техники — повтор не засчитывается, даже если амплитуда достаточная */
+    const broken = checks.filter((k) => (k.bad ? c.bad.has(k.key) : c.peak >= thr && !c.met.has(k.key)));
+    if (broken.length) {
+      this.failures++;
+      return { type: 'fail', hints: broken.map((k) => ({ key: k.key, text: k.hint })) };
+    }
     if (c.peak >= thr) {
       this.count++;
       if (this.calib.length < CFG.calibrationReps) this.calib.push(c.peak);
@@ -197,12 +235,15 @@ function onFrame(run, lm, now) {
   const lostMsg = a?.msg || 'Не вижу тебя. Встань так, чтобы были видны голова и стопы.';
 
   if (run.phase === 'framing') {
-    if (!ok) { run.since = null; run.base = []; msg(lostMsg); return; }
+    if (!ok) { run.since = null; run.base = []; run.baseL = []; run.baseR = []; msg(lostMsg); return; }
     run.since ??= now;
     run.base.push(a.metric);
+    if (a.g?.aL != null) { run.baseL.push(a.g.aL); run.baseR.push(a.g.aR); }
     msg('Отлично, стой так…', true);
     if (now - run.since >= CFG.framingHoldMs) {
       if (run.ex.useBaseline) run.baseline = median(run.base);
+      if (run.baseL.length) run.legBase = { L: median(run.baseL), R: median(run.baseR) };
+      run.analyze.lock?.();
       run.phase = 'counting';
       run.lastSeen = now;
       startRec(run);
@@ -215,17 +256,37 @@ function onFrame(run, lm, now) {
     run.lastSeen = now;
     if (run.phase === 'lost') { run.phase = 'counting'; msg('Продолжаем', true); }
   } else if (run.phase === 'counting' && now - run.lastSeen > CFG.lostAfterMs) {
-    run.phase = 'lost'; run.counter.pause(); run.ema = null; /* оценка остановлена, вывод о движении не делаем */
+    run.phase = 'lost'; run.counter.pause(); run.ema = null; run.gema = null; run.oema = null; /* оценка остановлена, вывод о движении не делаем */
     run.o.onLost?.(); say('lost');
   }
   if (run.phase === 'lost') msg(lostMsg + ' Счёт на паузе — поправь камеру или положение.');
   if (run.phase !== 'counting' || !ok) return;
 
-  const raw = a.metric - run.baseline;
-  run.ema = run.ema == null ? raw : run.ema + (1 - CFG.smoothing) * (raw - run.ema);
-  const ev = run.counter.update(run.ema, a.comp, now);
-  if (!ev) return;
+  const smooth = (prev, v) => (prev == null ? v : prev + (1 - CFG.smoothing) * (v - prev));
   const c = run.counter;
+  let raw = a.metric - run.baseline;
+  if (run.ex.oneSide && run.legBase) {
+    /* отведение: каждая нога — от своего исходного угла; после первого засчитанного повтора
+       считаем только эту ногу, а движение другой ногой отменяет весь подход */
+    const d = { L: a.g.aL - run.legBase.L, R: a.g.aR - run.legBase.R };
+    if (c.phase !== 'moving') { run.pk = { L: 0, R: 0 }; }
+    else { run.pk.L = Math.max(run.pk.L, d.L); run.pk.R = Math.max(run.pk.R, d.R); }
+    if (run.side) {
+      const other = run.side === 'L' ? 'R' : 'L';
+      raw = d[run.side];
+      run.oema = smooth(run.oema, d[other]);
+      if (run.oema > run.ex.minCount) { sideSwitch(run); return; }
+    } else raw = Math.max(d.L, d.R);
+  }
+  run.ema = smooth(run.ema, raw);
+  if (a.g) { const g = {}; for (const k in a.g) g[k] = smooth(run.gema?.[k], a.g[k]); run.gema = g; }
+  const ev = c.update(run.ema, a.comp, now, run.gema);
+  if (!ev) return;
+  if (ev.type === 'rep' && run.ex.oneSide && !run.side) {
+    run.side = run.pk.L >= run.pk.R ? 'L' : 'R';
+    run.oema = null;
+    run.o.onSide?.(run.side);
+  }
   if (ev.type === 'rep') {
     elCnt.textContent = c.count;
     msg(`Повтор ${c.count} засчитан`, true);
@@ -237,6 +298,18 @@ function onFrame(run, lm, now) {
     say(HEV[ev.hints[0].key], { text: ev.hints[0].text });
     run.o.onFail?.(c.failures, ev.hints);
   }
+}
+
+/* Смена ноги в середине подхода: подход не засчитывается, счёт начинается заново (нога выбирается снова). */
+function sideSwitch(run) {
+  const c = run.counter;
+  c.count = 0; c.failures++; c.calib = []; c.pause();
+  run.side = null; run.oema = null; run.ema = null; run.gema = null;
+  elCnt.textContent = '0';
+  msg('Подход не засчитан: нога сменилась');
+  hint(HINTS.side);
+  say(HEV.side, { text: HINTS.side });
+  run.o.onReset?.(c.failures, [{ key: 'side', text: HINTS.side }]);
 }
 
 window.Cam = {
@@ -254,6 +327,8 @@ window.Cam = {
     counter.count = o.count || 0;
     counter.failures = o.failures || 0;
     const run = cur = { o, ex, counter, analyze: createAnalyzer(ex), phase: 'loading', since: null, base: [], baseline: 0,
+      baseL: [], baseR: [], legBase: null, side: ex.oneSide && counter.count > 0 && ['L', 'R'].includes(o.side) ? o.side : null,
+      pk: { L: 0, R: 0 }, oema: null, gema: null,
       ema: null, lastSeen: 0, lastVT: -1, raf: 0, stream: null, rec: null, chunks: [], wake: null, done: false };
     elCnt.textContent = counter.count;
     elDose.textContent = 'из ' + o.dose;

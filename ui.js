@@ -222,7 +222,9 @@ async function run(keep){const e=B[S.b].ex[S.e],k=e.id;S.ph='run';
  R()}
 function aiStart(k,e){const x=S.ex[k];S.ai=1;S.camOff=0;x.hints=x.hints||{};
  const cnt=h=>(h||[]).forEach(o=>{x.hints[o.key]=(x.hints[o.key]||0)+1});
- Cam.start({id:e.id,amplitude:e.a,dose:e.r,count:x.r,failures:x.f,
+ Cam.start({id:e.id,amplitude:e.a,dose:e.r,count:x.r,failures:x.f,side:x.side,
+  onSide:s=>{x.side=s},                                                  /* отведение: нога этого подхода */
+  onReset:(f,h)=>{if(!S.ai||S.ph!='run')return;x.r=0;x.cr=0;x.mr=0;x.f=f;x.side=null;cnt(h);R();react('care','Начнём подход заново')}, /* смена ноги — подход не засчитан */
   onRep:(c,h)=>{if(!S.ai||S.ph!='run')return;x.r=c;x.cr=(x.cr||0)+1;cnt(h);if(x.r>=e.r)fin('done');else{R();if(!h||!h.length)react('rep','Повтор '+c+' — отлично!')}},
   onFail:(f,h)=>{if(!S.ai||S.ph!='run')return;x.f=f;cnt(h);R();react('care','Попробуем спокойнее')},
   onLost:()=>{x.lost=(x.lost||0)+1},
@@ -319,7 +321,7 @@ function vSettings(){const fq=Object.keys(FREQ_L);
  <button class="btn ghost" data-click="withdrawPd">Отозвать согласие</button><p class="mut" style="margin-bottom:0"><small>При отзыве все данные «Ящерицы» на этом устройстве будут удалены. Перед этим можно скачать их выше.</small></p>`
   :`<p class="mut" style="margin:0">Согласие не дано.</p>`}</div>
  ${pwaCard()}
- <details class="demo2"><summary>Вход для врача</summary><div class="card"><label for="dcode">Код врача</label><input type="text" id="dcode" autocomplete="off" autocapitalize="characters" placeholder="Код выдаёт команда проекта" style="width:100%"><button class="btn ghost" data-click="doctorLogin">Войти как врач</button><p class="mut" style="margin-bottom:0"><small>Можно открыть и по ссылке вида …/index.html#doc=КОД. В прототипе это разделение экранов, а не защита данных.</small></p></div></details>
+ <details class="demo2"><summary>Вход для врача</summary><div class="card"><label for="dcode">Код врача</label><input type="text" id="dcode" autocomplete="off" autocapitalize="characters" placeholder="Демоверсия: введите слово «врач»" style="width:100%"><button class="btn ghost" data-click="doctorLogin">Войти как врач</button><p class="mut" style="margin-bottom:0"><small>Можно открыть и по ссылке вида …/index.html#doc=КОД. В прототипе это разделение экранов, а не защита данных.</small></p></div></details>
  </div></div>`}
 const fmtDate=iso=>{try{return new Date(iso).toLocaleString('ru',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}catch(e){return String(iso||'')}};
 function pwaCard(){

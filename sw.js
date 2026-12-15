@@ -9,7 +9,7 @@
    При изменении состава файлов оболочки (SHELL) поднимите VERSION: старые кэши удалятся.
    Данные пациента здесь не хранятся: они в localStorage, service worker их не видит.
    =================================================================== */
-const VERSION = 'v9-step2.8-2';
+const VERSION = 'v9-step2.8-3';
 const SHELL_CACHE = 'yash-shell-' + VERSION;
 const RUNTIME_CACHE = 'yash-runtime-' + VERSION;
 const SHELL = [
