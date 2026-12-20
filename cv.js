@@ -23,21 +23,31 @@ const HINTS = { low: 'Амплитуда меньше назначенной', f
 const HEV = { low: 'amplitude', fast: 'tempo', over: 'amplitude_over', comp: 'technique', pelvis: 'technique', knee: 'technique', feet: 'technique', hip: 'technique', side: 'technique' };
 /* Проверки техники (checks): повтор засчитывается, только если все они выполнены.
    Значения сравниваются с положением покоя перед этим повтором (стоя — для разгибания, сидя — для вставания).
-   bad(rest, now) — нарушение в любой момент повтора; need(rest, now) — должно случиться хотя бы раз за повтор.
+   bad(rest, now) — нарушение в любой момент повтора; need(rest, now) — должно случиться хотя бы раз за повтор;
+   peak(rest, now) — нарушение в верхней точке повтора.
    Пороги — черновик по замечаниям тестирования, уточняются на замерах. [УТВЕРДИТЬ ВРАЧАМ] */
 const dist = (ax, ay, bx, by) => Math.hypot(ax - bx, ay - by);
+/* Доля таза в наклоне корпуса назад: 0 — двигались только плечи, 1 — только таз вперёд. [УТВЕРДИТЬ ВРАЧАМ] */
+const PELVIS_SHARE_MAX = 0.69;
+function pelvisShare(r, c) {
+  const shoulder = c.sx - r.sx, hip = c.hx - r.hx, total = shoulder - hip; /* знак total — направление «назад» */
+  return total ? -hip / total : 0;
+}
 /* Амплитуда приходит стабильным ID (small|medium|full). Русские подписи — только для совместимости со схемой v3. */
 const AMP = { 'малая': 'small', 'средняя': 'medium', 'полная': 'full' };
 
 // Правила распознавания по id упражнения из библиотеки (LIB)
 const EX = {
   e1: { kind: 'extension', view: 'side',
-    setup: ['Поставь телефон вертикально на уровне пояса, в 2–3 метрах от себя. Свет — спереди.', 'Встань к камере боком, чтобы в кадре были голова и стопы.', 'Стопы, колени и таз остаются на месте, прогиб — выше поясницы. Если таз сдвинется вперёд или назад, повтор не засчитается.'],
+    setup: ['Поставь телефон вертикально на уровне пояса, в 2–3 метрах от себя. Свет — спереди.', 'Встань к камере боком, чтобы в кадре были голова и стопы.', 'Стопы, колени и таз остаются на месте, прогиб — выше поясницы. Если вместо плеч назад уходит вперёд живот с тазом, повтор не засчитается.'],
     neutralBelow: 3, startAbove: 5, minCount: 6, targets: { small: 8, medium: 14, full: 22 },
-    useBaseline: true, overshootHint: true, minRepMs: 1500, comp: null,
+    useBaseline: true, overshootHint: true, minRepMs: 1500, comp: null, restWindowMs: 1000,
     checks: [
-      /* прогиб в пояснице выдаёт себя сдвигом таза: линия «лодыжка — таз» отклоняется от исходной */
-      { key: 'pelvis', hint: 'Таз и ноги стоят на месте — прогибайся выше поясницы', bad: (r, c) => Math.abs(c.leg - r.leg) > 5 },
+      /* Наклон корпуса складывается из двух сдвигов: плечи назад и таз (живот) вперёд.
+         Смотрим в верхней точке повтора, какую долю дал таз. На тестовых видео 20.12.2026 в неправильных
+         повторах это почти всё движение, в правильных — не больше 0,64. Лодыжки не используем: если стопы
+         чем-то закрыты, модель их угадывает, и они «едут» вслед за тазом. */
+      { key: 'pelvis', hint: 'Не выдвигай живот и таз вперёд — прогибайся выше поясницы', peak: (r, c) => pelvisShare(r, c) > PELVIS_SHARE_MAX },
       { key: 'knee', hint: 'Не сгибай колени', bad: (r, c) => c.knee - r.knee > 15 },
     ] },
   e3: { kind: 'sitstand', view: 'side',
@@ -97,7 +107,7 @@ function createAnalyzer(ex) {
         const lean = deg(Math.atan2(S.x - H.x, H.y - S.y)), N = P(L.nose);
         if (Math.abs(lean) < 8 && Math.abs(N.x - S.x) > 0.02 * w) facing = Math.sign(N.x - S.x);
         return { ok: !msg, msg, metric: -lean * facing, comp: 180 - angleAt(H, K, A),
-          g: { leg: deg(Math.atan2(H.x - A.x, A.y - H.y)), knee: 180 - angleAt(H, K, A) } };
+          /* среднее двух сторон тела — меньше дрожания, чем у одной */ g: { sx: (P(L.lS).x + P(L.rS).x) / 2, hx: (P(L.lH).x + P(L.rH).x) / 2, knee: 180 - angleAt(H, K, A) } };
       }
       return { ok: !msg, msg, metric: clamp(angleAt(H, K, A) - 90, 0, 100), comp: null,
         g: { ax: A.x, ay: A.y, hy: H.y, shin: dist(K.x, K.y, A.x, A.y) || 1, thigh: dist(H.x, H.y, K.x, K.y) || 1 } };
@@ -117,27 +127,37 @@ function createAnalyzer(ex) {
 // ---------- счёт повторов ----------
 const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 class RepCounter {
-  constructor(ex, target) { Object.assign(this, { ex, target, phase: 'waitRest', count: 0, failures: 0, calib: [], cur: null, rest: null }); }
+  constructor(ex, target) { Object.assign(this, { ex, target, phase: 'waitRest', count: 0, failures: 0, calib: [], cur: null, rest: null, restLog: [] }); }
   threshold() {
     if (this.calib.length < CFG.calibrationReps) return this.ex.minCount;
     return Math.max(this.ex.minCount, Math.min(this.target, median(this.calib)) * CFG.calibrationFactor);
   }
-  pause() { this.phase = 'waitRest'; this.cur = null; this.rest = null; }
+  pause() { this.phase = 'waitRest'; this.cur = null; this.rest = null; this.restLog = []; }
+  /* restWindowMs: берём медиану за последнее время, иначе в точку отсчёта попадает начало этого или конец прошлого движения */
+  setRest(g, t) {
+    if (!this.ex.restWindowMs || !g) { this.rest = g; return; }
+    this.restLog = this.restLog.filter((x) => t - x.t <= this.ex.restWindowMs);
+    this.restLog.push({ g, t });
+    this.rest = {};
+    for (const k in g) this.rest[k] = median(this.restLog.map((x) => x.g[k]));
+  }
   /* m — угол движения, comp — компенсация (подсказка), g — точки для проверок техники (ex.checks) */
   update(m, comp, t, g) {
     const ex = this.ex, checks = ex.checks || [];
-    if (this.phase === 'waitRest') { if (m < ex.neutralBelow) { this.phase = 'rest'; this.rest = g; } return null; }
+    if (this.phase === 'waitRest') { if (m < ex.neutralBelow) { this.phase = 'rest'; this.setRest(g, t); } return null; }
     if (this.phase === 'rest') {
-      if (m < ex.neutralBelow && g) this.rest = g; /* положение покоя — точка отсчёта для проверок */
+      if (m < ex.neutralBelow && g) this.setRest(g, t); /* положение покоя — точка отсчёта для проверок */
       if (m > ex.startAbove) { this.phase = 'moving'; this.cur = { start: t, peak: m, comp: comp ?? 0, bad: new Set(), met: new Set() }; }
       return null;
     }
     const c = this.cur;
+    const top = m >= c.peak;
     c.peak = Math.max(c.peak, m);
     if (comp != null) c.comp = Math.max(c.comp, comp);
     if (g && this.rest) for (const k of checks) {
       if (k.bad && k.bad(this.rest, g)) c.bad.add(k.key);
       if (k.need && k.need(this.rest, g)) c.met.add(k.key);
+      if (k.peak && top) c.bad[k.peak(this.rest, g) ? 'add' : 'delete'](k.key);
     }
     if (t - c.start > CFG.maxAttemptMs) { this.pause(); return null; }
     if (m >= ex.neutralBelow) return null;
@@ -146,7 +166,7 @@ class RepCounter {
     if (dur < CFG.minAttemptMs) return null;
     const thr = this.threshold(), hints = [], compensated = ex.comp && c.comp > ex.comp.limit;
     /* нарушение техники — повтор не засчитывается, даже если амплитуда достаточная */
-    const broken = checks.filter((k) => (k.bad ? c.bad.has(k.key) : c.peak >= thr && !c.met.has(k.key)));
+    const broken = checks.filter((k) => (k.bad || k.peak ? c.bad.has(k.key) : c.peak >= thr && !c.met.has(k.key)));
     if (broken.length) {
       this.failures++;
       return { type: 'fail', hints: broken.map((k) => ({ key: k.key, text: k.hint })) };

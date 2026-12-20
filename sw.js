@@ -9,7 +9,7 @@
    При изменении состава файлов оболочки (SHELL) поднимите VERSION: старые кэши удалятся.
    Данные пациента здесь не хранятся: они в localStorage, service worker их не видит.
    =================================================================== */
-const VERSION = 'v9-step2.8-3';
+const VERSION = 'v9-step2.8-5';
 const SHELL_CACHE = 'yash-shell-' + VERSION;
 const RUNTIME_CACHE = 'yash-runtime-' + VERSION;
 const SHELL = [
@@ -20,8 +20,10 @@ const SHELL = [
   './assets/lizard_5.png', './assets/lizard_6.png', './assets/lizard_7.png', './assets/lizard_8.png', './assets/lizard_9.png',
 ];
 
+/* cache: 'reload' / 'no-cache' — мимо HTTP-кэша браузера. Без этого хостинг (GitHub Pages кэширует на 10 минут)
+   и Safari на iPhone продолжают отдавать старые скрипты после обновления. */
 self.addEventListener('install', (ev) => {
-  ev.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  ev.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (ev) => {
@@ -47,7 +49,10 @@ async function cacheFirst(req) {
 
 async function networkFirst(req) {
   try {
-    const res = await fetch(req);
+    /* у навигационного запроса нельзя менять параметры — запрашиваем тот же адрес заново */
+    const res = await (req.mode === 'navigate'
+      ? fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' })
+      : fetch(req, { cache: 'no-cache' }));
     if (res && res.ok) {
       const c = await caches.open(SHELL_CACHE);
       c.put(req, res.clone());

@@ -94,13 +94,23 @@ function tap(){const s=$('#lz');if(s){s.classList.remove('bn');void s.getBoundin
 function feed(){if(cr()<1)return toast('Корма нет — купи кузнечика в 🪙 Магазине Ящерки');S.food--;care();R();tap();toast('Ящерка сыта и довольна!');react('feed','Ммм, вкусно!')}
 
 /* ---------- отрисовка ---------- */
+/* Во время счёта по камере видео остаётся на месте, меняется только всё вокруг него.
+   Если вынуть <video> из страницы и вставить снова, Safari на iPhone прерывает показ: картинка гаснет или сжимается, метки отстают от тела. */
+function keepCam(m,html){
+ const slot=m.querySelector('#camslot');if(!slot||!slot.firstElementChild||S.role!='p'||S.v!='ex'||!S.ai)return false;
+ const t=document.createElement('template');t.innerHTML=html;const nw=t.content.querySelector('#camslot');if(!nw)return false;
+ const l=m.querySelector('.exleft'),nl=t.content.querySelector('.exleft');if(!l||!nl)return false;
+ l.replaceChildren(...nl.childNodes);
+ while(slot.previousSibling)slot.previousSibling.remove();while(slot.nextSibling)slot.nextSibling.remove();
+ const c=[...nw.parentNode.childNodes],i=c.indexOf(nw);slot.before(...c.slice(0,i));slot.after(...c.slice(i+1));
+ return true}
 function R(){
  const app=$('#app');if(app)app.classList.toggle('focus',S.role=='p'&&S.v=='ex');
  renderRail();
  const m=$('#m');m.className=S.role=='d'?'wide':'';
  const V2=S.role=='p'?{today:vToday,block:vBlock,ex:vEx,done:vDone,shopPet:vShopPet,shopBonus:vShopBonus,together:vTogether,diary:vDiary,prog:vProg,settings:vSettings}
   :{intro:vIntro,pl:vPl,card:vCard,vid:vVid,edit:vEdit,ref:vRef};
- m.innerHTML=(V2[S.v]||(S.role=='p'?vToday:vIntro))();renderPet();
+ const html=(V2[S.v]||(S.role=='p'?vToday:vIntro))();if(!keepCam(m,html))m.innerHTML=html;renderPet();
  const v=$('#cam');if(v&&S.stream)v.srcObject=S.stream;
  const sl=$('#camslot');if(sl&&window.Cam)Cam.mount(sl);
  saveLight()}
@@ -312,6 +322,7 @@ function vSettings(){const fq=Object.keys(FREQ_L);
  <p class="mut"><small>Сейчас звучит системный голос браузера. Когда команда подготовит аудиофайлы, они подключатся без изменения логики.</small></p></div></div><div>
  <h2>Данные</h2><div class="card"><p>${storageOk?'Прогресс, журнал и настройки сохраняются в этом браузере на этом устройстве. На сервер ничего не отправляется.':'Браузер не разрешил сохранять данные: после перезагрузки прогресс сбросится.'}</p>
  <p class="mut"><small>Статус хранилища: <b>${storageOk?'сохранение работает':'ошибка — '+storageReasonText()}</b></small></p>
+ <p class="mut"><small>Версия приложения: <b>${esc(APP_BUILD)}</b></small></p>
  <div class="row"><button class="btn ghost sm" data-click="openErrors">Показать ошибки (${errCount()})</button><button class="btn ghost sm" data-click="downloadErrors">Скачать ошибки (JSON)</button></div>
  <button class="btn ghost" data-click="resetDemo">Сбросить демо-данные</button></div>
  <h2>Мои данные</h2><div class="card"><p style="margin-top:0"><small>Сохраните копию на телефон или компьютер: браузер может очистить хранилище, а при смене телефона данные не переносятся сами.</small></p>
